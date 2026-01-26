@@ -3,7 +3,7 @@ Appeals management endpoints for creator disputes and governance.
 Production-ready dashboard API for transparent resolution tracking.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Header, Request
 from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Optional, List
@@ -13,11 +13,46 @@ import logging
 
 from app.core.db import get_db
 from app.core.models import Appeal, Registration, ValidationDecision
-from app.services.security import validate_api_key
+from app.services.security import get_api_key_validator, AuthenticationError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/appeals", tags=["Appeals"])
+
+
+# Dependency for API key validation in appeals endpoints
+async def validate_platform_header(
+    request: Request,
+) -> str:
+    """
+    Extract and validate platform from request headers.
+    
+    Returns:
+        Validated platform identifier
+        
+    Raises:
+        AuthenticationError if validation fails
+    """
+    platform = request.headers.get("X-Platform", "").strip()
+    api_key = request.headers.get("X-API-Key", "").strip()
+    
+    if not platform or not api_key:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing X-Platform or X-API-Key header"
+        )
+    
+    validator = get_api_key_validator()
+    is_valid, validated_platform = validator.validate_api_key(platform, api_key)
+    
+    if not is_valid:
+        logger.warning(f"Invalid API key for platform: {platform}")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid API key"
+        )
+    
+    return validated_platform
 
 
 class AppealReasonEnum(str, Enum):
@@ -103,7 +138,7 @@ class ResolutionRequest(BaseModel):
 @router.post("/create", response_model=AppealResponse)
 async def create_appeal(
     request: CreateAppealRequest,
-    platform_id: str = Depends(validate_api_key),
+    platform_id: str = Depends(validate_platform_header),
     db: Session = Depends(get_db),
 ):
     """
@@ -182,7 +217,7 @@ async def create_appeal(
 @router.get("/{appeal_id}", response_model=AppealResponse)
 async def get_appeal(
     appeal_id: str,
-    platform_id: str = Depends(validate_api_key),
+    platform_id: str = Depends(validate_platform_header),
     db: Session = Depends(get_db),
 ):
     """
@@ -235,7 +270,7 @@ async def list_appeals(
     creator_id: Optional[str] = Query(None, description="Filter by creator"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Results per page"),
-    platform_id: str = Depends(validate_api_key),
+    platform_id: str = Depends(validate_platform_header),
     db: Session = Depends(get_db),
 ):
     """
@@ -295,7 +330,7 @@ async def list_appeals(
 async def resolve_appeal(
     appeal_id: str,
     request: ResolutionRequest,
-    platform_id: str = Depends(validate_api_key),
+    platform_id: str = Depends(validate_platform_header),
     db: Session = Depends(get_db),
 ):
     """
@@ -386,7 +421,7 @@ async def resolve_appeal(
 @router.get("/{appeal_id}/evidence", response_model=dict)
 async def get_appeal_evidence(
     appeal_id: str,
-    platform_id: str = Depends(validate_api_key),
+    platform_id: str = Depends(validate_platform_header),
     db: Session = Depends(get_db),
 ):
     """

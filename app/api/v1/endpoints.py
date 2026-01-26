@@ -35,8 +35,10 @@ from app.services.security import (
 )
 from app.services.validation import get_validation_service
 from app.services.fingerprinting import get_fingerprinting_service
+from app.services.storage import get_storage_service
 from app.core.models import Registration
 from app.core.config import settings
+from app.core.monetization import RevenueStream, ServiceTier
 
 logger = get_logger(__name__)
 

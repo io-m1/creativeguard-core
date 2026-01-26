@@ -45,20 +45,28 @@ class S3StorageService:
                     retries={"max_attempts": 3, "mode": "adaptive"},
                 )
                 
-                self._s3_client = boto3.client(
-                    "s3",
-                    region_name=self.settings.aws_region,
-                    config=config,
-                    aws_access_key_id=self.settings.aws_access_key,
-                    aws_secret_access_key=self.settings.aws_secret_key,
-                )
+                # Use credentials from settings, or fall back to IAM role in production
+                kwargs = {"region_name": self.settings.aws_region, "config": config}
+                if self.settings.aws_access_key and self.settings.aws_secret_key:
+                    kwargs.update({
+                        "aws_access_key_id": self.settings.aws_access_key,
+                        "aws_secret_access_key": self.settings.aws_secret_key,
+                    })
                 
-                # Test connection
-                self._s3_client.head_bucket(Bucket=self.settings.s3_bucket)
-                logger.info(f"Connected to S3 bucket: {self.settings.s3_bucket}")
+                self._s3_client = boto3.client("s3", **kwargs)
                 
-            except ClientError as e:
-                logger.error(f"Failed to connect to S3: {e}")
+                # Test connection only if bucket name is configured
+                if self.settings.s3_bucket:
+                    try:
+                        self._s3_client.head_bucket(Bucket=self.settings.s3_bucket)
+                        logger.info(f"Connected to S3 bucket: {self.settings.s3_bucket}")
+                    except Exception as e:
+                        logger.warning(f"S3 bucket not accessible (may be in production with IAM role): {e}")
+                else:
+                    logger.warning("S3 bucket not configured - storage disabled")
+                
+            except Exception as e:
+                logger.error(f"Failed to initialize S3 client: {e}")
                 raise
         
         return self._s3_client

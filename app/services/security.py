@@ -332,3 +332,34 @@ def get_rate_limiter() -> RateLimiter:
 def get_request_validator() -> RequestValidator:
     """Get request validator singleton."""
     return _request_validator
+
+
+async def validate_api_key(
+    platform: str | None = None,
+    api_key: str | None = None,
+) -> str:
+    """
+    FastAPI dependency for API key validation.
+    
+    Can be used as Depends(validate_api_key) in endpoints.
+    Extracts platform and API key from request context.
+    
+    Returns:
+        Validated platform identifier
+        
+    Raises:
+        AuthenticationError if validation fails
+    """
+    from fastapi import Header
+    
+    if not platform or not api_key:
+        raise AuthenticationError("Missing X-Platform or X-API-Key header")
+    
+    validator = get_api_key_validator()
+    is_valid, validated_platform = validator.validate_api_key(platform, api_key)
+    
+    if not is_valid:
+        logger.warning(f"Invalid API key for platform: {platform}")
+        raise AuthenticationError("Invalid API key")
+    
+    return validated_platform

@@ -79,6 +79,24 @@ class S3Settings(BaseSettings):
     max_upload_size_mb: int = 10
     signed_url_expiry_seconds: int = 3600  # 1 hour
     use_local_s3: bool = False  # For development (LocalStack)
+    retention_days: int = 365  # GDPR/CCPA compliance: delete after 1 year
+    
+    # Aliases for backward compatibility with storage.py
+    @property
+    def aws_region(self) -> str:
+        return self.region
+    
+    @property
+    def aws_access_key(self) -> str:
+        return self.access_key_id
+    
+    @property
+    def aws_secret_key(self) -> str:
+        return self.secret_access_key
+    
+    @property
+    def s3_bucket(self) -> str:
+        return self.bucket_name
 
     model_config = SettingsConfigDict(env_prefix="S3_")
 
@@ -101,6 +119,8 @@ class SecuritySettings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_requests_per_minute: int = 1000
     rate_limit_burst_multiplier: float = 1.5
+    rate_limit_per_ip: int = 100  # Stricter per-IP limit
+    rate_limit_per_platform: int = 10000  # Per-platform burst capacity
 
     # CORS
     cors_origins: list[str] = ["*"]
