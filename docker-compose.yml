@@ -1,0 +1,137 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: creativeguard-postgres
+    environment:
+      POSTGRES_USER: creativeguard
+      POSTGRES_PASSWORD: changeme
+      POSTGRES_DB: creativeguard_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U creativeguard"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - creativeguard
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: creativeguard-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - redis_data:/data
+    networks:
+      - creativeguard
+
+  # FastAPI Application
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: creativeguard-api
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      ENVIRONMENT: development
+      DEBUG: "true"
+      DB_HOST: postgres
+      DB_USER: creativeguard
+      DB_PASSWORD: changeme
+      DB_NAME: creativeguard_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      OBSERVABILITY_LOG_LEVEL: INFO
+      OBSERVABILITY_LOG_FORMAT: json
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/app
+    networks:
+      - creativeguard
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Celery Worker
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: creativeguard-worker
+    command: celery -A app.tasks.celery worker --loglevel=info
+    environment:
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_USER: creativeguard
+      DB_PASSWORD: changeme
+      DB_NAME: creativeguard_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      OBSERVABILITY_LOG_LEVEL: INFO
+    depends_on:
+      - postgres
+      - redis
+      - api
+    volumes:
+      - .:/app
+    networks:
+      - creativeguard
+
+  # Celery Beat (Scheduled Tasks)
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: creativeguard-beat
+    command: celery -A app.tasks.celery beat --loglevel=info
+    environment:
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_USER: creativeguard
+      DB_PASSWORD: changeme
+      DB_NAME: creativeguard_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      OBSERVABILITY_LOG_LEVEL: INFO
+    depends_on:
+      - postgres
+      - redis
+      - api
+    volumes:
+      - .:/app
+    networks:
+      - creativeguard
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  creativeguard:
+    driver: bridge
