@@ -55,12 +55,61 @@ class ThumbnailBase(BaseModel):
     @field_validator("thumbnail_bytes")
     @classmethod
     def validate_base64(cls, v: str) -> str:
-        """Ensure valid base64 encoding."""
+        """Ensure valid base64 encoding with strict validation."""
         try:
-            base64.b64decode(v, validate=True)
+            # Strict validation: reject malformed base64
+            decoded = base64.b64decode(v, validate=True)
+            
+            # Cap decoded size (prevent decompression bombs)
+            max_decoded_bytes = 15 * 1024 * 1024  # 15MB decoded max
+            if len(decoded) > max_decoded_bytes:
+                raise ValueError(
+                    f"Decoded payload too large: {len(decoded)} bytes. "
+                    f"Max: {max_decoded_bytes} bytes"
+                )
+            
+            # Perform MIME magic byte validation
+            cls._validate_mime_magic_bytes(decoded)
+            
+        except ValueError:
+            raise
         except Exception as e:
             raise ValueError(f"Invalid base64 encoding: {e}")
         return v
+    
+    @staticmethod
+    def _validate_mime_magic_bytes(data: bytes) -> None:
+        """Validate MIME type via magic bytes to prevent polyglots."""
+        if len(data) < 3:
+            raise ValueError("Thumbnail too small for magic byte validation")
+        
+        # JPEG: FF D8 FF
+        # PNG: 89 50 4E 47
+        # WebP: 52 49 46 46 (RIFF) + ... 57 45 42 50 (WEBP at offset 8)
+        # GIF: 47 49 46 (GIF)
+        
+        # Check JPEG
+        if data[:3] == b'\xff\xd8\xff':
+            return
+        
+        # Check PNG
+        if data[:3] == b'\x89PN':
+            return
+        
+        # Check GIF
+        if data[:3] == b'GIF':
+            return
+        
+        # Check WebP (RIFF + WEBP at offset 8)
+        if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+            return
+        
+        magic_bytes = data[:4]
+        raise ValueError(
+            f"Invalid or unrecognized image format. "
+            f"Magic bytes: {magic_bytes.hex()}. "
+            f"Expected JPEG, PNG, WebP, or GIF."
+        )
 
 
 class ValidateRequest(ThumbnailBase):

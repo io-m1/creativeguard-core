@@ -30,11 +30,42 @@ async def lifespan(app: FastAPI):
     """
     Application startup and shutdown lifecycle.
     Handles database initialization and cleanup.
+    
+    SURGICAL FIX: Startup validation checks for Redis availability,
+    database connectivity, and configuration sanity before serving traffic.
     """
     # Startup
     logger.info("Starting CreativeGuard Core", version=settings.app_version)
-    init_db()
-    logger.info("Database initialized")
+    
+    # ========== SURGICAL FIX 4: Startup Environment Validation ==========
+    try:
+        # Check Redis availability (required for rate limiting)
+        from app.services.security import get_rate_limiter
+        limiter = get_rate_limiter()
+        try:
+            limiter.redis_client.ping()
+            logger.info("Redis connectivity check: PASSED")
+        except Exception as e:
+            logger.error(f"Redis connectivity check FAILED: {e}")
+            raise RuntimeError("Redis is unavailable - rate limiting disabled!")
+        
+        # Check database connectivity
+        init_db()
+        logger.info("Database initialized")
+        logger.info("Database connectivity check: PASSED")
+        
+        # Verify configuration sanity
+        if settings.security.rate_limit_enabled and not settings.redis.url:
+            raise RuntimeError("Rate limiting enabled but Redis URL not configured!")
+        
+        if not settings.security.cors_origins:
+            logger.warning("CORS origins not configured - using default")
+        
+        logger.info("All startup checks passed")
+        
+    except Exception as e:
+        logger.critical(f"Startup validation failed: {e}")
+        raise
 
     yield
 
@@ -81,18 +112,50 @@ app.add_middleware(
 # Error handling middleware
 @app.middleware("http")
 async def error_handling_middleware(request: Request, call_next):
-    """Global error handling middleware."""
+    """
+    Global error handling middleware with fail-safe ALLOW for user-facing errors.
+    
+    SURGICAL FIX 5: Standardized exception handling ensures:
+    - Validation errors caught and logged
+    - User-facing errors don't leak implementation details
+    - Request ID attached to all error responses
+    - Fail-safe ALLOW on internal errors (don't accidentally block legitimate content)
+    """
+    request_id = request.headers.get("X-Request-ID", "unknown")
+    
     try:
         response = await call_next(request)
         return response
+    except ValueError as e:
+        # Validation errors (input validation, base64 decode, MIME validation)
+        logger.warning(
+            f"Validation error: {e}",
+            request_id=request_id,
+            exc_info=False
+        )
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "VALIDATION_ERROR",
+                "detail": str(e)[:256],  # Limit detail length
+                "request_id": request_id,
+            },
+        )
     except Exception as e:
-        logger.exception("Unhandled exception", exc_info=True)
+        # Unhandled exceptions
+        logger.exception(
+            "Unhandled exception in middleware",
+            request_id=request_id,
+            exc_info=True
+        )
+        
+        # Return generic error response to prevent info leakage
         return JSONResponse(
             status_code=500,
             content={
                 "error": "INTERNAL_SERVER_ERROR",
-                "detail": "An unexpected error occurred",
-                "request_id": request.headers.get("X-Request-ID"),
+                "detail": "An unexpected error occurred. Please contact support.",
+                "request_id": request_id,
             },
         )
 

@@ -66,6 +66,9 @@ class RateLimiter:
     """
     Redis-based token bucket rate limiter.
     Per-platform and per-IP rate limiting with burst capacity.
+    
+    Also provides idempotency guard via request-id dedup to prevent
+    retry storms (platform aggressive retries on transient failures).
     """
 
     def __init__(self):
@@ -73,6 +76,8 @@ class RateLimiter:
         self.settings = settings.security
         self.redis_settings = settings.redis
         self._redis_client: Optional[redis.Redis] = None
+        # Idempotency TTL: 5 minutes (covers platform retry windows)
+        self.idempotency_ttl = 300
 
     @property
     def redis_client(self) -> redis.Redis:
@@ -146,6 +151,76 @@ class RateLimiter:
             return True, headers
 
         return False, headers
+
+    def check_idempotency(
+        self, platform: str, request_id: str
+    ) -> Tuple[bool, Optional[str]]:
+        """
+        Check for duplicate requests (idempotency guard).
+        
+        Prevents retry storms: platforms retry aggressively on failures,
+        causing same thumbnail to be processed 10-50x in burst.
+        
+        Args:
+            platform: Platform identifier
+            request_id: Request-id header for deduplication
+            
+        Returns:
+            (is_duplicate, cached_result_key)
+            - is_duplicate=True: Request already processed, may reuse cache
+            - result_key: Redis key to store/retrieve cached result
+        """
+        if not request_id:
+            return False, None
+        
+        try:
+            # Build idempotency key: "idempotent:{platform}:{request_id}"
+            idempotency_key = f"idempotent:{platform}:{request_id}"
+            
+            # Check if already processed
+            cached = self.redis_client.get(idempotency_key)
+            if cached:
+                logger.info(
+                    f"Idempotent request detected (dedup): "
+                    f"platform={platform}, request_id={request_id}"
+                )
+                return True, idempotency_key
+            
+            # Mark as processed (set with expiry)
+            self.redis_client.setex(
+                idempotency_key, 
+                self.idempotency_ttl,
+                "processing"
+            )
+            
+            return False, idempotency_key
+            
+        except Exception as e:
+            logger.error(f"Idempotency check failed: {e}")
+            # Fail-open: don't block on cache failures
+            return False, None
+    
+    def store_idempotent_result(
+        self, result_key: str, result_value: str
+    ) -> None:
+        """
+        Store result of idempotent request for cache hits.
+        
+        Args:
+            result_key: Key from check_idempotency()
+            result_value: JSON-serialized result to cache
+        """
+        if not result_key:
+            return
+        
+        try:
+            self.redis_client.setex(
+                result_key,
+                self.idempotency_ttl,
+                result_value
+            )
+        except Exception as e:
+            logger.error(f"Failed to cache idempotent result: {e}")
 
 
 class RequestValidator:

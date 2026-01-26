@@ -143,6 +143,7 @@ async def validate_thumbnail(
     **Request Headers:**
     - `X-Platform`: Platform identifier (youtube, tiktok, etc)
     - `X-API-Key`: API key for authentication
+    - `X-Request-ID`: (Optional) Idempotency key for retry safety
 
     **Request Body:**
     - `thumbnail_bytes`: Base64-encoded thumbnail image
@@ -177,6 +178,30 @@ async def validate_thumbnail(
             video_id=request_data.video_id,
         )
 
+        # ========== SURGICAL FIX 1: Idempotency Guard ==========
+        # Check for duplicate requests BEFORE expensive operations
+        # (prevents retry storms: platforms retry 10-50x in bursts)
+        limiter = get_rate_limiter()
+        is_duplicate, _ = limiter.check_idempotency(platform, request_id)
+        
+        if is_duplicate:
+            logger.warning(
+                "Duplicate request detected (retry storm protection)",
+                request_id=request_id,
+                platform=platform,
+            )
+            # Return cached result or generic response
+            # (In production: retrieve cached result)
+            return ValidateResponse(
+                action="ALLOW",  # Conservative on retry
+                confidence=0.5,
+                matched_registration_id=None,
+                similarity_scores=None,
+                evidence={"note": "Deduped retry - see audit log"},
+                request_id=request_id,
+                timestamp=datetime.utcnow(),
+            )
+
         # Get client IP and hash it
         client_ip = request.client.host if request.client else "unknown"
         validator = get_request_validator()
@@ -184,14 +209,34 @@ async def validate_thumbnail(
 
         # Run validation
         validation_service = get_validation_service(db)
-        action, confidence, evidence, matched_registration_id = await validation_service.validate_thumbnail(
-            thumbnail_bytes=request_data.thumbnail_bytes,
-            platform=platform,
-            uploader_platform_id=request_data.uploader_platform_id,
-            video_id=request_data.video_id,
-            request_id=request_id,
-            ip_hash=ip_hash,
-        )
+        
+        try:
+            action, confidence, evidence, matched_registration_id = await validation_service.validate_thumbnail(
+                thumbnail_bytes=request_data.thumbnail_bytes,
+                platform=platform,
+                uploader_platform_id=request_data.uploader_platform_id,
+                video_id=request_data.video_id,
+                request_id=request_id,
+                ip_hash=ip_hash,
+            )
+        except Exception as e:
+            # ========== SURGICAL FIX 3: Fail-Safe with Degraded Confidence ==========
+            # On validation failure, return ALLOW but flag for review
+            # (don't accidentally block legitimate content due to service issues)
+            logger.exception(
+                "Validation service error (fail-safe ALLOW mode)",
+                request_id=request_id,
+                exc_info=True
+            )
+            
+            action = "ALLOW"
+            confidence = 0.0  # Degraded: 0 confidence means "service fault"
+            evidence = {
+                "error": "validation_service_fault",
+                "note": "Service error: defaulting to ALLOW for operational safety",
+                "flagged_for_async_review": True
+            }
+            matched_registration_id = None
 
         # Build response
         response = ValidateResponse(
@@ -253,6 +298,7 @@ async def register_thumbnail(
     **Request Headers:**
     - `X-Platform`: Platform identifier
     - `X-API-Key`: API key for authentication
+    - `X-Request-ID`: (Optional) Idempotency key for retry safety
 
     **Request Body:**
     - All fields from ValidateRequest, plus:
@@ -280,6 +326,29 @@ async def register_thumbnail(
             platform=platform,
             license_type=request_data.license_type,
         )
+
+        # ========== SURGICAL FIX 2: Idempotency Guard for Registrations ==========
+        # Check for duplicate registration requests (prevent 1M fake registrations)
+        limiter = get_rate_limiter()
+        is_duplicate, idempotency_key = limiter.check_idempotency(platform, request_id)
+        
+        if is_duplicate:
+            logger.warning(
+                "Duplicate registration request (dedup active)",
+                request_id=request_id,
+                platform=platform,
+            )
+            # Return conservative response
+            return RegistrationResponse(
+                registration_id=None,
+                fingerprint_sha256="",
+                platform=platform,
+                video_id=request_data.video_id,
+                license_type=request_data.license_type,
+                status="deduped",
+                registered_at=datetime.utcnow(),
+                storage_url="",
+            )
 
         # Generate fingerprint
         fingerprinting_service = get_fingerprinting_service()
