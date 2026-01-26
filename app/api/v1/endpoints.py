@@ -93,13 +93,23 @@ async def check_rate_limit(
     request: Request,
     platform: str = Depends(verify_authentication),
 ) -> str:
-    """Check rate limiting."""
+    """
+    Check rate limiting.
+    
+    PHASE 1.5 HARDENING: Now checks both per-IP and per-API-key limits.
+    Prevents distributed probing attacks.
+    """
     client_ip = request.client.host if request.client else "unknown"
     validator = get_request_validator()
     client_ip = validator.validate_ip_address(client_ip)
 
+    # ✅ HARDENING: Extract API key for per-key rate limiting
+    api_key = request.headers.get("X-API-Key", "").strip()
+
     limiter = get_rate_limiter()
-    is_limited, headers = limiter.is_rate_limited(platform, client_ip)
+    is_limited, headers = limiter.is_rate_limited(
+        platform, client_ip, api_key=api_key
+    )
 
     if is_limited:
         logger.warning(f"Rate limit exceeded for {platform}:{client_ip}")
@@ -207,9 +217,36 @@ async def validate_thumbnail(
         validator = get_request_validator()
         ip_hash = validator.hash_ip(client_ip)
 
-        # Run validation
+        # ✅ PHASE 1.5 HARDENING: Check for variant flooding attacks
         validation_service = get_validation_service(db)
+        is_flooding, flooding_metadata = validation_service.detect_variant_flooding(
+            platform, request_data.uploader_platform_id
+        )
         
+        if is_flooding:
+            logger.warning(
+                "Variant flooding detected - escalating to review",
+                request_id=request_id,
+                platform=platform,
+                uploader_id=request_data.uploader_platform_id,
+                metadata=flooding_metadata,
+            )
+            # Rate limit aggressive uploaders
+            return ValidateResponse(
+                action="REVIEW",
+                confidence=0.0,
+                matched_registration_id=None,
+                similarity_scores=None,
+                evidence={
+                    "reason": "variant_flooding_detected",
+                    "flooding_metadata": flooding_metadata,
+                    "note": "Too many validations from this uploader",
+                },
+                request_id=request_id,
+                timestamp=datetime.utcnow(),
+            )
+
+        # Run validation
         try:
             action, confidence, evidence, matched_registration_id = await validation_service.validate_thumbnail(
                 thumbnail_bytes=request_data.thumbnail_bytes,

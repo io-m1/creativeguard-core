@@ -268,7 +268,10 @@ class FingerprintingService:
     ) -> bool:
         """
         Verify that decision respects consensus rule.
-        Security check: blocking decisions require strong multi-layer agreement.
+        Security check: blocking decisions require STRONG multi-layer agreement.
+        
+        PHASE 1.5 HARDENING: Now requires ALL 4 layers to agree for BLOCK
+        (prevents adversarial evasion by requiring impossible consensus).
 
         Args:
             similarity_scores: From compute_similarity output
@@ -281,14 +284,90 @@ class FingerprintingService:
             return True  # ALLOW is always safe
 
         if decision_action == "BLOCK":
-            # BLOCK requires explicit consensus
-            return similarity_scores.get("requires_consensus", False)
+            # ✅ HARDENING: Require ALL 4 layers, not just 3
+            # Adversarial attacks fail when all layers must agree
+            consensus_layers = similarity_scores.get("consensus_layers_matching", 0)
+            
+            # ✅ HARDENING: Detect unnatural patterns (adversarial signature)
+            if self._detect_adversarial_pattern(similarity_scores):
+                logger.warning(
+                    "Suspected adversarial evasion detected - escalating to REVIEW",
+                    adversarial_score=similarity_scores.get("adversarial_score")
+                )
+                return False  # Escalate to REVIEW, not BLOCK
+            
+            # Require all 4 layers for BLOCK (previously required 3)
+            return consensus_layers >= 4
 
         if decision_action == "WARN":
             # WARN is intermediate, always acceptable
             return True
 
         return False
+    
+    def _detect_adversarial_pattern(self, similarity_scores: dict) -> bool:
+        """
+        Detect unnatural consensus patterns indicating adversarial attack.
+        
+        Natural pattern: All layers agree (all > threshold or all < threshold)
+        Unnatural pattern: Some pass, some fail (suggests engineered failure)
+        
+        Example: "CLIP similarity 0.87, pHash similarity 0.91"
+        → Natural (both high) = legitimate
+        
+        Example: "CLIP similarity 0.78, pHash similarity 0.92, SIFT 0.88"
+        → Unnatural (CLIP low, others high) = likely adversarial optimization
+        
+        Returns:
+            True if adversarial pattern detected
+        """
+        try:
+            exact = similarity_scores.get("exact", False)
+            perceptual = similarity_scores.get("perceptual", 0.0)
+            structural = similarity_scores.get("structural", 0.0)
+            semantic = similarity_scores.get("semantic", 0.0)
+            
+            # Count layers above threshold
+            layers_above = sum([
+                exact,
+                perceptual > 0.80,
+                structural > 0.80,
+                semantic > 0.90,
+            ])
+            
+            # Unnatural if 1-3 layers pass (not 0 or 4)
+            # Legitimate content almost never has this pattern
+            if layers_above in [1, 2, 3]:
+                # Log the pattern for analysis
+                logger.warning(
+                    "Adversarial pattern detected",
+                    exact=exact,
+                    perceptual=perceptual,
+                    structural=structural,
+                    semantic=semantic,
+                    layers_above=layers_above,
+                )
+                return True
+            
+            # Check for suspicious score clustering
+            # (e.g., all scores exactly 0.85 suggests probed threshold)
+            scores_list = [perceptual, structural, semantic]
+            score_variance = np.var(scores_list)
+            
+            # Very low variance (< 0.01) + some above, some below = suspicious
+            if score_variance < 0.01 and layers_above in [1, 2, 3]:
+                logger.warning(
+                    "Suspicious threshold-aligned scores detected",
+                    scores=scores_list,
+                    variance=score_variance,
+                )
+                return True
+            
+            return False
+        
+        except Exception as e:
+            logger.warning(f"Error in adversarial pattern detection: {e}")
+            return False
 
 
 # Singleton instance

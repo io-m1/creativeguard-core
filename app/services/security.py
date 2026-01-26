@@ -94,14 +94,18 @@ class RateLimiter:
         return self._redis_client
 
     def is_rate_limited(
-        self, platform: str, client_ip: str
+        self, platform: str, client_ip: str, api_key: Optional[str] = None
     ) -> Tuple[bool, dict]:
         """
         Check if request should be rate-limited.
+        
+        PHASE 1.5 HARDENING: Added per-API-key rate limiting.
+        Prevents distributed probing attacks that bypass per-IP limits.
 
         Args:
             platform: Platform identifier
             client_ip: Client IP address
+            api_key: API key for per-key rate limiting (optional but recommended)
 
         Returns:
             (is_limited, headers) where headers contain RateLimit-* info
@@ -109,44 +113,65 @@ class RateLimiter:
         if not self.settings.rate_limit_enabled:
             return False, {}
 
-        # Create rate limit key: "ratelimit:{platform}:{ip}"
-        key = f"ratelimit:{platform}:{client_ip}"
-
-        # Get current request count
-        try:
-            current = self.redis_client.get(key)
-            count = int(current) if current else 0
-        except Exception as e:
-            logger.error(f"Redis error in rate limiting: {e}")
-            # Fail-open: don't rate-limit on error
-            return False, {}
-
         # Calculate limits based on tier
         base_limit = self.settings.rate_limit_requests_per_minute
         burst_limit = int(base_limit * self.settings.rate_limit_burst_multiplier)
 
-        # Increment counter
-        try:
-            new_count = self.redis_client.incr(key)
-            if new_count == 1:
-                # First request in window, set expiry
-                self.redis_client.expire(key, 60)  # 1 minute window
-        except Exception as e:
-            logger.error(f"Redis incr failed: {e}")
-            return False, {}
+        # ✅ HARDENING: Check BOTH per-IP and per-API-key limits
+        # Prevents distributed bypass (many IPs) and credential abuse
+        keys_to_check = [
+            f"ratelimit:ip:{platform}:{client_ip}",  # Per-IP
+        ]
+        
+        if api_key:
+            # Mask API key for logging (show only first 8 chars)
+            api_key_masked = api_key[:8] + "*" * 8
+            keys_to_check.append(
+                f"ratelimit:key:{platform}:{hashlib.sha256(api_key.encode()).hexdigest()}"
+            )
+        
+        # Check all applicable limits
+        max_count = 0
+        failed_key = None
+        
+        for key in keys_to_check:
+            try:
+                current = self.redis_client.get(key)
+                count = int(current) if current else 0
+            except Exception as e:
+                logger.error(f"Redis error in rate limiting: {e}")
+                # Fail-open: don't rate-limit on error
+                continue
+
+            # Increment counter
+            try:
+                new_count = self.redis_client.incr(key)
+                if new_count == 1:
+                    # First request in window, set expiry
+                    self.redis_client.expire(key, 60)  # 1 minute window
+                
+                max_count = max(max_count, new_count)
+                
+                # Check this limit
+                if new_count > burst_limit:
+                    failed_key = key
+                    
+            except Exception as e:
+                logger.error(f"Redis incr failed for {key}: {e}")
+                continue
 
         # Build rate limit headers
         headers = {
             "RateLimit-Limit": str(base_limit),
-            "RateLimit-Remaining": str(max(0, base_limit - new_count)),
+            "RateLimit-Remaining": str(max(0, base_limit - max_count)),
             "RateLimit-Reset": str(int(time.time()) + 60),
         }
 
         # Check limits
-        if new_count > burst_limit:
+        if failed_key:
             logger.warning(
-                f"Rate limit exceeded for {platform}:{client_ip} "
-                f"({new_count}/{burst_limit})"
+                f"Rate limit exceeded: key={failed_key}, "
+                f"count={max_count}/{burst_limit}"
             )
             return True, headers
 

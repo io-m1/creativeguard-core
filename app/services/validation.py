@@ -292,10 +292,15 @@ class ValidationService:
     ) -> str:
         """
         Determine validation action based on similarity and platform policy.
+        
+        PHASE 1.5 HARDENING: Add threshold randomization to prevent
+        adversarial threshold enumeration via binary search.
 
         Returns:
             Action string: ALLOW, WARN, BLOCK, or REVIEW
         """
+        import random
+        
         overall_score = similarity_scores["overall"]
 
         # Load platform policy
@@ -311,8 +316,21 @@ class ValidationService:
             block_threshold = policy.block_threshold
             warn_threshold = policy.warn_threshold
 
+        # ✅ HARDENING: Add random noise to thresholds (±5%)
+        # Prevents attackers from binary-searching exact thresholds
+        threshold_noise = random.uniform(-0.05, 0.05)
+        block_threshold_noisy = max(0.0, min(1.0, block_threshold + threshold_noise))
+        warn_threshold_noisy = max(0.0, min(1.0, warn_threshold + threshold_noise))
+        
+        logger.debug(
+            "Threshold randomization applied",
+            block_threshold_base=block_threshold,
+            block_threshold_noisy=block_threshold_noisy,
+            noise=threshold_noise,
+        )
+
         # Verify consensus for blocking decisions
-        if overall_score > block_threshold:
+        if overall_score > block_threshold_noisy:
             if self.fingerprinting.verify_consensus(
                 similarity_scores, "BLOCK"
             ):
@@ -321,7 +339,7 @@ class ValidationService:
                 # Insufficient consensus - escalate to review
                 return "REVIEW"
 
-        if overall_score > warn_threshold:
+        if overall_score > warn_threshold_noisy:
             return "WARN"
 
         return "ALLOW"
@@ -365,7 +383,55 @@ class ValidationService:
             logger.error(f"Error recording decision: {e}", exc_info=True)
             self.db.rollback()
 
+    def detect_variant_flooding(
+        self, platform: str, uploader_platform_id: str
+    ) -> Tuple[bool, dict]:
+        """
+        Detect variant flooding attacks.
+        
+        PHASE 1.5 HARDENING: Detect when same uploader submits many
+        validation requests in short time window, indicating possible
+        probing or registration spam attack.
+        
+        Args:
+            platform: Platform identifier
+            uploader_platform_id: Uploader ID on platform
+            
+        Returns:
+            (is_flooding, metadata) where metadata contains attack info
+        """
+        try:
+            # Query recent validations from this uploader
+            from datetime import timedelta
+            cutoff_time = datetime.utcnow() - timedelta(minutes=5)
+            
+            recent_count = self.db.query(func.count(DecisionAudit.id)).filter(
+                DecisionAudit.platform == platform,
+                DecisionAudit.uploader_platform_id == uploader_platform_id,
+                DecisionAudit.created_at >= cutoff_time,
+            ).scalar()
+            
+            # Threshold: >10 validations in 5 minutes = flooding
+            flooding_threshold = 10
+            is_flooding = recent_count > flooding_threshold
+            
+            metadata = {
+                "recent_validations": recent_count,
+                "threshold": flooding_threshold,
+                "time_window_minutes": 5,
+                "is_flooding": is_flooding,
+            }
+            
+            if is_flooding:
+                logger.warning(
+                    f"Variant flooding detected: {uploader_platform_id} "
+                    f"on {platform} has {recent_count} validations in 5 min"
+                )
+            
+            return is_flooding, metadata
+            
+        except Exception as e:
+            logger.error(f"Error detecting variant flooding: {e}")
+            # Fail-open: don't block on detection error
+            return False, {}
 
-def get_validation_service(db: Session) -> ValidationService:
-    """Factory for validation service."""
-    return ValidationService(db)
