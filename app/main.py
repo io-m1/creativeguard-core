@@ -14,6 +14,7 @@ from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
 
 from app.api.v1.endpoints import router as api_router
+from app.api.v1.appeals import router as appeals_router
 from app.core.config import settings
 from app.core.db import init_db
 from app.core.logging import setup_logging, get_logger
@@ -98,6 +99,7 @@ async def error_handling_middleware(request: Request, call_next):
 
 # Include routers
 app.include_router(api_router)
+app.include_router(appeals_router)
 
 
 # Root endpoint
