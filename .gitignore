@@ -82,3 +82,7 @@ coverage.xml
 
 # CLIP model cache
 /tmp/clip_cache/
+# Next.js and Node
+web/node_modules/
+web/.next/
+web/.env.local
