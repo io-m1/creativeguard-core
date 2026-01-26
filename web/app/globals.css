@@ -1,0 +1,227 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Sora:wght@400;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* CSS Variables for Theme */
+:root {
+  --brand-50: #f8f5ff;
+  --brand-100: #ede4ff;
+  --brand-200: #dcc8ff;
+  --brand-300: #c5a3ff;
+  --brand-400: #a76bff;
+  --brand-500: #8b3dff;
+  --brand-600: #7a2ae8;
+  --brand-700: #651bc3;
+  --brand-800: #53159e;
+  --brand-900: #45127d;
+  
+  --accent: #00d9ff;
+  --secondary: #6366f1;
+  --tertiary: #f43f5e;
+}
+
+* {
+  @apply border-neutral-200;
+}
+
+html {
+  @apply scroll-smooth;
+}
+
+body {
+  @apply bg-white text-neutral-900 font-sans;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Typography */
+h1 {
+  @apply text-5xl font-bold tracking-tight text-neutral-900;
+}
+
+h2 {
+  @apply text-4xl font-bold tracking-tight text-neutral-900;
+}
+
+h3 {
+  @apply text-2xl font-bold text-neutral-900;
+}
+
+h4 {
+  @apply text-xl font-semibold text-neutral-900;
+}
+
+p {
+  @apply text-base text-neutral-600 leading-relaxed;
+}
+
+a {
+  @apply text-brand-600 hover:text-brand-700 transition-colors duration-fast underline-offset-2;
+  
+  &:hover {
+    @apply underline;
+  }
+}
+
+/* Button Utilities */
+.btn {
+  @apply inline-flex items-center justify-center px-6 py-2.5 rounded-lg font-semibold transition-all duration-fast cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-500 disabled:opacity-50 disabled:cursor-not-allowed;
+  
+  &-primary {
+    @apply bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-base hover:shadow-md;
+  }
+  
+  &-secondary {
+    @apply bg-neutral-100 text-neutral-900 hover:bg-neutral-200 active:bg-neutral-300;
+  }
+  
+  &-outline {
+    @apply border-2 border-brand-500 text-brand-600 hover:bg-brand-50 active:bg-brand-100;
+  }
+  
+  &-ghost {
+    @apply text-brand-600 hover:bg-brand-50 active:bg-brand-100;
+  }
+  
+  &-sm {
+    @apply px-4 py-1.5 text-sm;
+  }
+  
+  &-lg {
+    @apply px-8 py-3 text-lg;
+  }
+}
+
+/* Card Utilities */
+.card {
+  @apply bg-white rounded-lg border border-neutral-200 shadow-sm transition-all duration-fast hover:shadow-base;
+  
+  &-hover {
+    @apply hover:border-brand-300 hover:shadow-md;
+  }
+  
+  &-premium {
+    @apply border border-brand-200 bg-gradient-to-br from-brand-50 to-white shadow-premium;
+  }
+}
+
+/* Input Utilities */
+.input,
+.textarea,
+.select {
+  @apply w-full px-4 py-2.5 rounded-lg border border-neutral-300 bg-white text-neutral-900 placeholder-neutral-400 transition-all duration-fast focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent;
+  
+  &:disabled {
+    @apply bg-neutral-50 text-neutral-500 cursor-not-allowed;
+  }
+}
+
+.textarea {
+  @apply resize-none;
+}
+
+/* Badge Utilities */
+.badge {
+  @apply inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold;
+  
+  &-brand {
+    @apply bg-brand-100 text-brand-700;
+  }
+  
+  &-success {
+    @apply bg-green-100 text-green-700;
+  }
+  
+  &-warning {
+    @apply bg-amber-100 text-amber-700;
+  }
+  
+  &-error {
+    @apply bg-red-100 text-red-700;
+  }
+}
+
+/* Navigation Utilities */
+.nav-item {
+  @apply flex items-center gap-2 px-4 py-2 rounded-lg text-neutral-600 transition-colors duration-fast hover:bg-neutral-100 hover:text-neutral-900;
+  
+  &.active {
+    @apply bg-brand-50 text-brand-600 font-semibold;
+  }
+}
+
+/* Loading Animation */
+.skeleton {
+  @apply bg-neutral-200 rounded-lg animate-pulse;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -1000px 0;
+  }
+  100% {
+    background-position: 1000px 0;
+  }
+}
+
+.shimmer-loading {
+  animation: shimmer 2s infinite;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.3),
+    transparent
+  );
+  background-size: 1000px 100%;
+}
+
+/* Scrollbar Styling */
+::-webkit-scrollbar {
+  @apply w-2 h-2;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-neutral-100;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-neutral-400 rounded-full hover:bg-neutral-500;
+}
+
+/* Selection Styling */
+::selection {
+  @apply bg-brand-300 text-neutral-900;
+}
+
+/* Focus Visible */
+:focus-visible {
+  @apply outline-2 outline-offset-2 outline-brand-500;
+}
+
+/* Print Styles */
+@media print {
+  body {
+    @apply bg-white;
+  }
+  
+  a {
+    @apply text-neutral-900 no-underline;
+  }
+}
+
+/* Responsive Utilities */
+@media (max-width: 768px) {
+  h1 {
+    @apply text-3xl;
+  }
+  
+  h2 {
+    @apply text-2xl;
+  }
+  
+  h3 {
+    @apply text-xl;
+  }
+}

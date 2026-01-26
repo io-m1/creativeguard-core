@@ -374,9 +374,6 @@ class ValidationService:
             self.db.add(decision)
             self.db.commit()
 
-            # Record metrics
-            metrics.record_validation(action, 0)  # TODO: Calculate latency
-
             logger.info(f"Decision recorded: {action}", request_id=request_id)
 
         except Exception as e:
