@@ -120,19 +120,7 @@ async def check_rate_limit(
     return platform
 
 
-# Request ID middleware
-@router.middleware("http")
-async def add_request_id_middleware(request: Request, call_next):
-    """Add request ID to all requests."""
-    request_id = request.headers.get("X-Request-ID", generate_request_id())
-    set_request_id(request_id)
-    response = await call_next(request)
-    response.headers["X-Request-ID"] = request_id
-    return response
-
-
 # Endpoints
-
 @router.post(
     "/validate",
     response_model=ValidateResponse,

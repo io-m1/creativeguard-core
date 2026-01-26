@@ -71,7 +71,7 @@ class Registration(Base):
     # Metadata
     title = Column(String(500), nullable=True)
     description = Column(Text, nullable=True)
-    metadata = Column(JSON, nullable=True)  # Flexible metadata storage
+    custom_metadata = Column(JSON, nullable=True)  # Flexible metadata storage
 
     # Relationships
     decisions = relationship("DecisionAudit", back_populates="registration")
@@ -235,7 +235,7 @@ class PlatformPolicy(Base):
     # Metadata
     description = Column(Text, nullable=True)
     contact_email = Column(String(255), nullable=True)
-    metadata = Column(JSON, nullable=True)
+    custom_metadata = Column(JSON, nullable=True)
 
     # Audit
     created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)

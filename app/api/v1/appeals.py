@@ -12,7 +12,7 @@ import uuid
 import logging
 
 from app.core.db import get_db
-from app.core.models import Appeal, Registration, ValidationDecision
+from app.core.models import Appeal, Registration, DecisionAudit
 from app.services.security import get_api_key_validator, AuthenticationError
 from sqlalchemy.orm import Session
 
@@ -444,21 +444,19 @@ async def get_appeal_evidence(
             )
         
         # Get related validation decisions
-        decisions = db.query(ValidationDecision).filter(
-            ValidationDecision.fingerprints.contains(
-                appeal.registration_id
-            )
-        ).order_by(ValidationDecision.created_at.desc()).limit(5).all()
+        decisions = db.query(DecisionAudit).filter(
+            DecisionAudit.registration_id == appeal.registration_id
+        ).order_by(DecisionAudit.decision_timestamp.desc()).limit(5).all()
         
         return {
             "appeal_id": appeal_id,
-            "attachments": appeal.attachments or [],
+            "attachments": appeal.supporting_evidence or [],
             "related_decisions": [
                 {
                     "decision_id": d.id,
-                    "decision": d.decision,
+                    "action": d.action,
                     "confidence": d.confidence,
-                    "timestamp": d.created_at.isoformat(),
+                    "timestamp": d.decision_timestamp.isoformat(),
                 }
                 for d in decisions
             ],

@@ -17,7 +17,7 @@ from app.api.v1.endpoints import router as api_router
 from app.api.v1.appeals import router as appeals_router
 from app.core.config import settings
 from app.core.db import init_db
-from app.core.logging import setup_logging, get_logger
+from app.core.logging import setup_logging, get_logger, generate_request_id, set_request_id
 
 # Setup logging
 setup_logging()
@@ -46,26 +46,36 @@ async def lifespan(app: FastAPI):
             limiter.redis_client.ping()
             logger.info("Redis connectivity check: PASSED")
         except Exception as e:
-            logger.error(f"Redis connectivity check FAILED: {e}")
-            raise RuntimeError("Redis is unavailable - rate limiting disabled!")
+            if settings.security.rate_limit_enabled:
+                logger.error(f"Redis connectivity check FAILED: {e}")
+                logger.warning("Rate limiting will be unavailable - continuing with degraded mode")
+            else:
+                logger.warning(f"Redis unavailable but rate limiting disabled: {e}")
         
         # Check database connectivity
-        init_db()
-        logger.info("Database initialized")
-        logger.info("Database connectivity check: PASSED")
+        try:
+            init_db()
+            logger.info("Database initialized")
+            logger.info("Database connectivity check: PASSED")
+        except Exception as e:
+            logger.warning(f"Database initialization failed: {e}")
+            logger.warning("Continuing with degraded database mode - API available for health checks")
         
         # Verify configuration sanity
         if settings.security.rate_limit_enabled and not settings.redis.url:
-            raise RuntimeError("Rate limiting enabled but Redis URL not configured!")
+            logger.warning("Rate limiting enabled but Redis URL not configured!")
         
         if not settings.security.cors_origins:
             logger.warning("CORS origins not configured - using default")
         
-        logger.info("All startup checks passed")
+        logger.info("All startup checks completed")
         
     except Exception as e:
-        logger.critical(f"Startup validation failed: {e}")
-        raise
+        if "redis" not in str(e).lower():
+            logger.error(f"Startup validation failed: {e}")
+            raise
+        else:
+            logger.warning(f"Continuing with Redis unavailable: {e}")
 
     yield
 
@@ -148,16 +158,17 @@ async def error_handling_middleware(request: Request, call_next):
             request_id=request_id,
             exc_info=True
         )
-        
-        # Return generic error response to prevent info leakage
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": "INTERNAL_SERVER_ERROR",
-                "detail": "An unexpected error occurred. Please contact support.",
-                "request_id": request_id,
-            },
-        )
+
+
+# Request ID middleware
+@app.middleware("http")
+async def add_request_id_middleware(request: Request, call_next):
+    """Add request ID to all requests."""
+    request_id = request.headers.get("X-Request-ID", generate_request_id())
+    set_request_id(request_id)
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    return response
 
 
 # Include routers

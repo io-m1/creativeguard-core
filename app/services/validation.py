@@ -265,7 +265,7 @@ class ValidationService:
                     "sha256": registration.fingerprint_sha256,
                     "phash": registration.phash,
                     "dhash": registration.dhash,
-                    "dct_hash": registration.metadata.get("dct_hash") if registration.metadata else None,
+                    "dct_hash": registration.custom_metadata.get("dct_hash") if registration.custom_metadata else None,
                     "clip_embedding": None,  # Load from vector DB in production
                 }
 
@@ -431,4 +431,13 @@ class ValidationService:
             logger.error(f"Error detecting variant flooding: {e}")
             # Fail-open: don't block on detection error
             return False, {}
+
+
+def get_validation_service(db: Session) -> ValidationService:
+    """
+    Dependency injection for ValidationService.
+    Used in FastAPI endpoints.
+    """
+    return ValidationService(db)
+
 
