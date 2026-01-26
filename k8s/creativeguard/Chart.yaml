@@ -1,0 +1,18 @@
+apiVersion: v2
+name: creativeguard
+description: CreativeGuard Core API - DRM Protection and Content Validation Service
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - drm
+  - content-protection
+  - validation
+  - fingerprinting
+home: https://github.com/io-m1/creativeguard-core
+sources:
+  - https://github.com/io-m1/creativeguard-core
+maintainers:
+  - name: CreativeGuard Team
+    email: support@creativeauthority.com
+license: AGPL-3.0
