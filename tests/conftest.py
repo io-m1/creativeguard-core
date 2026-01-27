@@ -16,7 +16,7 @@ os.environ["ENVIRONMENT"] = "test"
 from app.main import app
 from app.core.db import Base
 from app.core.config import settings
-from app.core.models import Registration, ValidationDecision
+from app.core.models import Registration, DecisionAudit
 from app.services.fingerprinting import FingerprintingService
 
 

@@ -222,10 +222,10 @@ class TestDataPrivacy:
 
     def test_audit_log_immutability(self, db_session):
         """Audit logs cannot be modified after creation."""
-        from app.core.models import ValidationDecision
+        from app.core.models import DecisionAudit
         
         # Create audit entry
-        entry = ValidationDecision(
+        entry = DecisionAudit(
             platform_id="test",
             decision="ALLOW",
             confidence=0.95,

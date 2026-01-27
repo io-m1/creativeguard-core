@@ -4,7 +4,7 @@ Validates schema, relationships, and data integrity.
 """
 
 import pytest
-from app.core.models import Registration, ValidationDecision, Appeal, PlatformPolicy
+from app.core.models import Registration, DecisionAudit, Appeal, PlatformPolicy
 from sqlalchemy.exc import IntegrityError
 import hashlib
 

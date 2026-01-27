@@ -215,7 +215,7 @@ class AppSettings(BaseSettings):
     # Application metadata
     app_name: str = "CreativeGuard Core"
     app_version: str = "0.1.0"
-    environment: Literal["development", "staging", "production"] = "development"
+    environment: Literal["development", "staging", "production", "test"] = "development"
     debug: bool = False
 
     # API configuration
