@@ -277,3 +277,242 @@ class ValidationCache(Base):
         Index("idx_cache_expires", "expires_at"),
         Index("idx_cache_accessed", "accessed_at"),
     )
+
+
+# ============================================================================
+# SOLO MODE MODELS (Creator Self-Service Signing & Sealing)
+# ============================================================================
+
+
+class Creator(Base):
+    """
+    Individual creator account for Solo Mode.
+    Handles authentication, tier management, and first-use provenance tracking.
+    """
+
+    __tablename__ = "creators"
+
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    # Authentication
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    creator_id = Column(
+        String(100), unique=True, nullable=False, index=True
+    )  # Handle/slug
+    password_hash = Column(String(255), nullable=False)
+
+    # Tier & Subscription
+    tier = Column(String(50), default="community", nullable=False)  # community, pro, enterprise
+    subscription_status = Column(
+        String(50), default="free", nullable=False
+    )  # free, pro, enterprise, trial
+    subscription_expires_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Pro features enabled (JSON for flexibility)
+    pro_features_enabled = Column(
+        JSON,
+        nullable=True,
+        default={
+            "unlimited_seals": False,
+            "api_access": False,
+            "webhook_notifications": False,
+            "priority_support": False,
+        },
+    )
+
+    # First-use provenance (critical for enforcement)
+    first_registration_ip = Column(String(45), nullable=True)  # IPv4/IPv6
+    first_registration_geoip = Column(String(2), nullable=True)  # Country code (ISO-2)
+    first_registration_timestamp = Column(DateTime(timezone=True), default=func.now())
+
+    # Creator profile
+    display_name = Column(String(255), nullable=True)
+    bio = Column(Text, nullable=True)
+    profile_image_url = Column(String(512), nullable=True)
+
+    # Verification
+    email_verified = Column(String, default=False)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Audit
+    created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+    last_login = Column(DateTime(timezone=True), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)  # Soft delete
+
+    # Relationships
+    solo_registrations = relationship("SoloRegistration", back_populates="creator")
+
+    __table_args__ = (
+        Index("idx_creator_email_verified", "email", "email_verified"),
+        Index("idx_creator_tier_subscription", "tier", "subscription_status"),
+    )
+
+
+class SoloRegistration(Base):
+    """
+    Creator self-sealed content (thumbnails, designs, artwork).
+    Core table for Solo Mode: stores sealed fingerprints + AI-resistance markers.
+    """
+
+    __tablename__ = "solo_registrations"
+
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_id = Column(
+        PG_UUID(as_uuid=True), ForeignKey("creators.id"), nullable=False, index=True
+    )
+
+    # Content metadata
+    content_name = Column(String(255), nullable=False)
+    content_type = Column(
+        String(50), nullable=False, default="thumbnail"
+    )  # thumbnail, design, artwork, logo
+    description = Column(Text, nullable=True)
+    tags = Column(JSON, nullable=True)  # ["gaming", "thumbnail", "branding"]
+
+    # Fingerprints (multi-layer, same as Registration model)
+    fingerprint_sha256 = Column(String(64), unique=True, nullable=False, index=True)
+    vector_embedding = Column(LargeBinary, nullable=True)
+    phash = Column(String(64), nullable=True, index=True)
+    dhash = Column(String(64), nullable=True)
+    dct_hash = Column(String(256), nullable=True)
+
+    # AI-RESISTANCE: Fragile markers embedded in sealed image
+    fragile_markers_applied = Column(String, default=False)
+    fragile_marker_strength = Column(
+        Integer, nullable=True
+    )  # 1-10 scale (higher = more disruptive to AI)
+    fragile_marker_seed = Column(
+        String(64), nullable=True
+    )  # For reproducibility & verification
+
+    # First-use provenance binding (critical for detecting reuse)
+    first_use_ip = Column(String(45), nullable=False)  # IP at seal time
+    first_use_platform = Column(String(50), nullable=True)  # youtube, tiktok, etc (if claimed)
+    first_use_platform_id = Column(
+        String(255), nullable=True
+    )  # channel_id, creator_handle, etc
+    first_use_timestamp = Column(DateTime(timezone=True), default=func.now())
+
+    # Platform bindings (allows claiming uses on multiple platforms)
+    platform_bindings = Column(
+        JSON, nullable=True
+    )  # {youtube: {channel_id: "...", claimed_at: "...", claim_ip: "..."}}
+
+    # Certificate (cryptographic proof)
+    certificate_signed = Column(String, default=False)
+    certificate_json = Column(
+        JSON, nullable=True
+    )  # {registration_id, fingerprint, ai_resistance, signature, ...}
+    certificate_signature_b64 = Column(String, nullable=True)  # ES256 signature
+
+    # Storage
+    sealed_image_url = Column(String(512), nullable=True)  # S3 or CDN URL
+    sealed_image_hash = Column(String(64), nullable=True)  # SHA256 of sealed image
+
+    # Licensing & usage rights
+    usage_rights = Column(
+        String(100), default="exclusive", nullable=False
+    )  # exclusive, portfolio, derivative-ok
+    usage_count = Column(Integer, default=0)  # Track legitimate platform uses
+
+    # Status
+    status = Column(
+        String(50), default="active", nullable=False, index=True
+    )  # active, disputed, deleted
+    disputed_at = Column(DateTime(timezone=True), nullable=True)
+    dispute_reason = Column(Text, nullable=True)
+
+    # Audit
+    registered_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+    deleted_at = Column(DateTime(timezone=True), nullable=True)  # Soft delete
+
+    # Relationships
+    creator = relationship("Creator", back_populates="solo_registrations")
+    detections = relationship("SoloDetection", back_populates="registration")
+
+    __table_args__ = (
+        Index("idx_solo_creator_status", "creator_id", "status"),
+        Index("idx_solo_fingerprint_sha256", "fingerprint_sha256"),
+        Index("idx_solo_platform_binding", "first_use_platform", "first_use_platform_id"),
+        Index("idx_solo_registered_at", "registered_at"),
+    )
+
+
+class SoloDetection(Base):
+    """
+    Track all queries & detections against solo registrations.
+    Powers notifications, analytics, and reuse enforcement.
+    """
+
+    __tablename__ = "solo_detections"
+
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    registration_id = Column(
+        PG_UUID(as_uuid=True), ForeignKey("solo_registrations.id"), nullable=False, index=True
+    )
+
+    # Query context
+    query_type = Column(
+        String(50), nullable=False
+    )  # manual_upload, platform_passive, platform_active
+    query_ip = Column(String(45), nullable=True)  # IP performing query
+    query_geoip = Column(String(2), nullable=True)  # Country code
+
+    # Platform context (if from platform enforcement)
+    query_platform = Column(String(50), nullable=True)  # youtube, tiktok, etc
+    query_platform_id = Column(String(255), nullable=True)  # channel_id, creator_handle
+    query_uploader_id = Column(String(255), nullable=True)  # Who uploaded the queried content
+
+    # Match results
+    similarity_scores = Column(
+        JSON, nullable=True
+    )  # {phash: 0.95, clip: 0.88, dct: 0.92, consensus: true}
+    consensus_match = Column(String, default=False)  # >=2 layers match above threshold
+
+    # AI-Resistance validation (if markers applied)
+    marker_integrity = Column(
+        String, nullable=True
+    )  # pass, degraded, failed (did fragile markers survive?)
+    marker_correlation = Column(
+        Float, nullable=True
+    )  # 0.0-1.0 (strength of marker correlation)
+
+    # Detection timing
+    detected_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
+    detected_timestamp = Column(DateTime(timezone=True), nullable=True)
+
+    # Action taken
+    action = Column(
+        String(50), nullable=False
+    )  # flagged, warned, notified_creator, blocked
+    severity = Column(String(20), default="low")  # low, medium, high
+    severity_reason = Column(
+        Text, nullable=True
+    )  # Why it's high? (different IP + platform, etc)
+
+    # Creator notification
+    notification_sent = Column(String, default=False)
+    notification_sent_at = Column(DateTime(timezone=True), nullable=True)
+    notification_read = Column(String, default=False)
+    notification_read_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Dispute (if creator contests)
+    disputed = Column(String, default=False)
+    disputed_at = Column(DateTime(timezone=True), nullable=True)
+    dispute_reason = Column(Text, nullable=True)
+
+    # Audit
+    created_at = Column(DateTime(timezone=True), default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+
+    # Relationships
+    registration = relationship("SoloRegistration", back_populates="detections")
+
+    __table_args__ = (
+        Index("idx_solo_detection_registration", "registration_id"),
+        Index("idx_solo_detection_detected_at", "detected_at"),
+        Index("idx_solo_detection_action", "action"),
+        Index("idx_solo_detection_severity", "severity"),
+    )
