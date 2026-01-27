@@ -50,9 +50,12 @@ def db_session(SessionLocal):
 
 
 @pytest.fixture
-def client():
-    """FastAPI test client."""
-    return TestClient(app)
+def client(sample_api_key):
+    """FastAPI test client with authentication headers."""
+    return TestClient(app, headers={
+        "X-Platform": "dev",
+        "X-API-Key": sample_api_key
+    })
 
 
 @pytest.fixture
@@ -73,7 +76,7 @@ def sample_image_sha256(sample_image_bytes):
 @pytest.fixture
 def sample_api_key():
     """Sample API key for testing."""
-    return "test-platform-key-12345"
+    return "dev-key-change-in-prod"
 
 
 @pytest.fixture
